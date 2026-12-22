@@ -70,4 +70,4 @@ up and down recall what you typed. page up, page down and scroll move through ch
 
 ## credits
 
-networking by [skribbler](https://github.com/Skribblers/skribbler) (gpl-3.0), so this is gpl-3.0 too.
+[skribbler](https://github.com/Skribblers/skribbler) (gpl-3.0) showed how skribbl.io's connection works. this is gpl-3.0 too.

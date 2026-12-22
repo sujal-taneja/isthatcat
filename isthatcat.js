@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { Client, GameState, Language, Packets, SettingsMaxValue, SettingsMinValue } from "skribbler";
+import { LANGUAGES, Room, STATE } from "./connection.js";
 
 const W = 800, H = 600;                    // skribbl's own canvas size
 const SIDE = 34;
@@ -29,13 +29,12 @@ const JOIN_ERRORS = { 1: "room not found", 2: "room is full", 3: "you were kicke
 const clean = (text, limit = 120) =>
 	String(text ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, limit);
 
-// name: [setting id, key in client.settings, what it means]
-const SETTINGS = { players: [1, "maxPlayers", "most players"], time: [2, "maxDrawTime", "seconds to draw"],
-	rounds: [3, "maxRounds", "rounds"], choices: [4, "wordCount", "words to pick from"],
-	hints: [5, "maxHints", "letters revealed"],
-	mode: [6, "wordMode", "normal, hidden or combination"], language: [0, "language", "word language"], custom: [7, "useCustomWords", "only use /words, 0 or 1"] };
+// name: [lowest, highest, what it means]
+const SETTINGS = { players: [2, 20, "most players"], time: [15, 240, "seconds to draw"], rounds: [2, 10, "rounds"],
+	choices: [1, 5, "words to pick from"], hints: [0, 5, "letters revealed"],
+	mode: [0, 2, "normal, hidden or combination"], language: [0, LANGUAGES.length - 1, "word language"],
+	custom: [0, 1, "only use /words, 0 or 1"] };
 const MODES = ["normal", "hidden", "combination"];
-const LANGUAGES = Object.keys(Language).map((l) => l.toLowerCase());
 const HELP = [["/like  /dislike", "rate the drawing"], ["/save", "save the drawing as a png"],
 	["/mute name", "hide or unhide someone's chat"], ["/kick name", "vote to kick someone"],
 	["/copy", "copy the room link"], ["/bell", "your-turn sound on or off"],
@@ -100,7 +99,7 @@ function apply(cmd) {
 function replay() {
 	pixels.fill(0);
 	stale = true;
-	client?.canvas.drawCommands.forEach(apply);
+	client?.strokes.forEach(apply);
 }
 
 // ------------------------------------------------------------------ state
@@ -118,8 +117,8 @@ const sharp = !process.env.BLOCKS && /kitty|ghostty/i.test(`${process.env.TERM} 
 let cell = null;                           // [width, height] of a character in pixels, once the terminal says
 
 const say = (text, tone = 0) => { chat = [...chat, { text: clean(text, 200), tone }].slice(-200); dirty = true; };
-const drawing = () => client?.connected && client.canvas.canDraw && client.state === GameState.START_DRAW;
-const picking = () => client?.state === GameState.USER_PICKING_WORD && client.availableWords?.length > 0;
+const drawing = () => client?.connected && client.isDrawer && client.state === STATE.DRAWING;
+const picking = () => client?.state === STATE.PICKING && client.choices.length > 0;
 
 function resize() {
 	cols = process.stdout.columns || 80;
@@ -183,35 +182,35 @@ function wrap(text, width) {
 }
 
 function header() {
-	const left = `${Math.max(0, client.time || 0)}s`;
-	const who = clean(client.players.get(client.drawerId)?.name, 20) || "someone";
-	if(!client.connected || client.userId === null) return "connecting...";
+	const left = `${client.time}s`;
+	const who = clean(client.players.get(client.drawer)?.name, 20) || "someone";
+	if(!client.connected || client.me === null) return "connecting...";
 	switch(client.state) {
-		case GameState.WAITING_FOR_PLAYERS: return "waiting for players...";
-		case GameState.GAME_STARTING_SOON: return "starting soon...";
-		case GameState.CURRENT_ROUND: return `round ${client.round}`;
-		case GameState.USER_PICKING_WORD:
-			return picking() ? `PICK${client.settings?.wordMode === 2 ? (firstWord === null ? " FIRST WORD" : " SECOND WORD") : ""}:  ${choices().map((w, i) => `${i + 1} ${clean(w, 30)}`).join("   ")}   ${left}`
+		case STATE.WAITING: return "waiting for players...";
+		case STATE.STARTING: return "starting soon...";
+		case STATE.ROUND: return `round ${client.round}`;
+		case STATE.PICKING:
+			return picking() ? `PICK${client.settings.mode === 2 ? (firstWord === null ? " FIRST WORD" : " SECOND WORD") : ""}:  ${choices().map((w, i) => `${i + 1} ${clean(w, 30)}`).join("   ")}   ${left}`
 				: `${who} is choosing a word   ${left}`;
-		case GameState.START_DRAW: {
+		case STATE.DRAWING: {
 			const word = clean(client.word, 60);
-			const round = `   round ${client.round}/${client.settings?.maxRounds ?? "?"}`;
+			const round = `   round ${client.round}/${client.settings.rounds ?? "?"}`;
 			return drawing() ? `DRAW: ${word}   ${left}${round}`
 				: `${word.includes("_") ? [...word].join(" ") : word}   (${word.split(" ").map((w) => w.length).join(", ")})   ${left}${round}`;
 		}
-		case GameState.DRAW_RESULTS: return `the word was ${clean(client.word, 60)}`;
-		case GameState.GAME_RESULTS: return "game over";
-		case GameState.PRIVATE_LOBBY_SETUP:
-			return `room: https://skribbl.io/?${clean(client.lobbyId, 20)}${client.isHost ? "   /start  /set  /copy" : ""}`;
+		case STATE.TURN_OVER: return `the word was ${clean(client.word, 60)}`;
+		case STATE.GAME_OVER: return "game over";
+		case STATE.LOBBY:
+			return `room: https://skribbl.io/?${clean(client.id, 20)}${client.isOwner ? "   /start  /set  /copy" : ""}`;
 		default: return "";
 	}
 }
 
 function playerLines(max) {
 	const people = [...client.players.values()].sort((a, b) => b.score - a.score);
-	const out = people.slice(0, max).map((p) => paint(p.guessed ? GREEN : p.id === client.userId ? BLUE : 0,
-		`${p.id === client.drawerId ? ">" : " "} ${clean(p.name, 16).padEnd(16)} ${String(p.score ?? 0).padStart(5)} `
-		+ `${muted.has(p.id) ? "muted" : p.guessed ? "ok" : p.id === client.userId ? "you" : p.id === client.ownerId ? "owner" : ""}`.padEnd(5)));
+	const out = people.slice(0, max).map((p) => paint(p.guessed ? GREEN : p.id === client.me ? BLUE : 0,
+		`${p.id === client.drawer ? ">" : " "} ${clean(p.name, 16).padEnd(16)} ${String(p.score ?? 0).padStart(5)} `
+		+ `${muted.has(p.id) ? "muted" : p.guessed ? "ok" : p.id === client.me ? "you" : p.id === client.owner ? "owner" : ""}`.padEnd(5)));
 	if(people.length > max) out[max - 1] = paint(DIM, `  +${people.length - max + 1} more`.padEnd(30));
 	return out;
 }
@@ -225,8 +224,8 @@ function chatLines(width, max) {
 
 /** The words on offer. Combination mode offers two halves, picked one after the other. */
 function choices() {
-	const all = client.availableWords ?? [];
-	if(client.settings?.wordMode !== 2) return all;
+	const all = client.choices;
+	if(client.settings.mode !== 2) return all;
 	return firstWord === null ? all.slice(0, all.length / 2) : all.slice(all.length / 2);
 }
 
@@ -249,9 +248,9 @@ function drawHome() {
 
 function drawHelp() {
 	const list = (rows) => rows.map(([keys, what]) => `   ${paint(BLUE, keys.padEnd(22))}${what}`);
-	const help = client.isHost ? HELP.filter(([keys]) => keys !== "/kick name") : HELP;
+	const help = client.isOwner ? HELP.filter(([keys]) => keys !== "/kick name") : HELP;
 	const out = [` ${header().slice(0, cols - 2)}`, "", ...list(help),
-		...(client.isHost ? ["", "   your room", ...list(HOST_HELP)] : []), "", paint(DIM, "   press any key to go back")];
+		...(client.isOwner ? ["", "   your room", ...list(HOST_HELP)] : []), "", paint(DIM, "   press any key to go back")];
 	process.stdout.write(`\x1b[?2026h\x1b[H${out.slice(0, rows).map((l) => `\x1b[0m${l}\x1b[K`).join("\r\n")}\x1b[J\x1b[?2026l`);
 	dirty = false;
 }
@@ -274,7 +273,7 @@ function render() {
 		side.push(paint(DIM, "─".repeat(panel)));
 		side.push(...chatLines(panel, ch - side.length));
 	}
-	const urgent = client.state === GameState.START_DRAW && client.time <= 10;
+	const urgent = client.state === STATE.DRAWING && client.time <= 10;
 	const out = [`\x1b[H\x1b[0m ${paint(urgent ? RED : 0, header().slice(0, cols - 2))}\x1b[K`];
 	for(let y = 0; y < ch; y++) {
 		let line = sharp ? `\x1b[${cw + 2}G` : " ", prev = "";
@@ -285,10 +284,10 @@ function render() {
 		}
 		out.push(`${line}\x1b[0m ${side[y] ?? ""}\x1b[K`);
 	}
-	const share = client.state === GameState.START_DRAW ? Math.min(1, client.time / (client.settings?.maxDrawTime || 80)) : 0;
+	const share = client.state === STATE.DRAWING ? Math.min(1, client.time / (client.settings.time || 80)) : 0;
 	out.push(` ${paint(share > 0.5 ? GREEN : share > 0.2 ? YELLOW : RED, "━".repeat(Math.max(0, Math.round(cw * share))))}\x1b[K`);
 	const entry = `${typed}_`.slice(-(cols - 10));
-	const letters = client.state === GameState.START_DRAW && client.word !== "???" ? client.word?.length : 0;
+	const letters = client.state === STATE.DRAWING && client.word !== "???" ? client.word?.length : 0;
 	const count = typed && letters && !typed.startsWith("/") ? paint(DIM, `   ${typed.length}/${letters}`) : "";
 	if(drawing()) {
 		out.push(" " + COLORS.map(([r, g, b], i) =>
@@ -302,7 +301,7 @@ function render() {
 	}
 	if(stacked) {
 		const height = rows - out.length, people = playerLines(height), talk = chatLines(cols - 35, height);
-		for(let y = 0; y < height; y++) out.push(`${people[y] ?? ""}\x1b[0m\x1b[33G${talk[y] ?? ""}\x1b[K`);
+		for(let y = 0; y < height; y++) out.push(`${people[y] ?? ""}\x1b[0m\x1b[K\x1b[33G${talk[y] ?? ""}`);
 	}
 	// Synchronised update, so the terminal never shows half a frame.
 	process.stdout.write(`\x1b[?2026h${out.slice(0, rows).join("\r\n")}\x1b[J${image}\x1b[?2026l`);
@@ -320,7 +319,7 @@ function push(cmd) {
 /** The server takes at most 8 draw commands per message. */
 function flush() {
 	if(!outbox.length) return;
-	if(drawing()) client.canvas.draw(outbox.splice(0, 8));
+	if(drawing()) client.draw(outbox.splice(0, 8));
 	else outbox = [];
 }
 
@@ -328,11 +327,7 @@ function undo() {
 	while(outbox.length) flush();
 	const start = strokes.pop();
 	if(start === undefined) return;
-	if(start === 0) client.canvas.clear();
-	else {
-		client.canvas.drawCommands.splice(start);
-		client.sendPacket(Packets.UNDO, start);
-	}
+	client.undo(start);
 	replay();
 }
 
@@ -356,7 +351,7 @@ function mouse(button, mx, my, up) {
 		if((button & 3) === 1) {                   // middle click picks up a colour
 			if(press) color = pixels[Math.min(H - 1, here[1]) * W + Math.min(W - 1, here[0])];
 		} else if(press) {
-			strokes.push(client.canvas.drawCommands.length + outbox.length);
+			strokes.push(client.strokes.length + outbox.length);
 			push(filling ? [1, ink, ...here] : [0, ink, SIZES[size], ...here, ...here]);
 			last = filling ? null : here;
 			lastAt = performance.now();
@@ -371,7 +366,7 @@ function mouse(button, mx, my, up) {
 }
 
 const settingText = (name, value) =>
-	(name === "mode" ? MODES[value] : name === "language" ? LANGUAGES[value] : undefined) ?? String(Number(value));
+	(name === "mode" ? MODES[value] : name === "language" ? LANGUAGES[value] : undefined) ?? String(value);
 
 function saveConfig() {
 	try {
@@ -406,7 +401,7 @@ function save() {
 
 /** Finds one player by the start of their name. */
 function find(name) {
-	const all = [...client.players.values()].filter((p) => p.id !== client.userId);
+	const all = [...client.players.values()].filter((p) => p.id !== client.me);
 	const low = name.toLowerCase();
 	const exact = all.filter((p) => String(p.name).toLowerCase() === low);
 	const hits = exact.length ? exact : all.filter((p) => low && String(p.name).toLowerCase().startsWith(low));
@@ -416,13 +411,13 @@ function find(name) {
 
 function command(text) {
 	const [, name, rest] = /^\/(\S*)\s*(.*)$/.exec(text);
-	const host = () => client.isHost || say("only the room's owner can do that", YELLOW);
-	const lobby = () => client.state === GameState.PRIVATE_LOBBY_SETUP || say("that only works before the game starts", YELLOW);
+	const host = () => client.isOwner || say("only the room's owner can do that", YELLOW);
+	const lobby = () => client.state === STATE.LOBBY || say("that only works before the game starts", YELLOW);
 	switch(name) {
 		case "help": return showHelp(true);
 		case "like": case "dislike":
-			if(client.state !== GameState.START_DRAW || drawing()) return say("there's no drawing to rate right now", YELLOW);
-			return client.vote(name === "like" ? 1 : 0);
+			if(client.state !== STATE.DRAWING || drawing()) return say("there's no drawing to rate right now", YELLOW);
+			return client.rate(name === "like");
 		case "mute": {
 			const p = find(rest);
 			if(!p) return;
@@ -431,14 +426,14 @@ function command(text) {
 		}
 		case "kick": {
 			const p = find(rest);
-			return p && (client.isHost ? p.kick() : p.votekick());
+			return p && client.kick(p);
 		}
 		case "ban": {
 			const p = host() && find(rest);
-			return p && p.ban();
+			return p && client.ban(p);
 		}
 		case "end":
-			return host() && (client.state === GameState.PRIVATE_LOBBY_SETUP ? say("no game is running", YELLOW) : client.endGame());
+			return host() && (client.state === STATE.LOBBY ? say("no game is running", YELLOW) : client.end());
 		case "save": return save();
 		case "bell":
 			config.bell = !config.bell;
@@ -447,7 +442,7 @@ function command(text) {
 		case "leave": return leave();
 		case "next": leave(); return connect();
 		case "copy": {
-			const link = `https://skribbl.io/?${clean(client.lobbyId, 20)}`;
+			const link = `https://skribbl.io/?${clean(client.id, 20)}`;
 			process.stdout.write(`\x1b]52;c;${Buffer.from(link).toString("base64")}\x07`);
 			return say(`copied ${link}`, DIM);
 		}
@@ -455,16 +450,16 @@ function command(text) {
 			let [key, value = ""] = rest.toLowerCase().split(/\s+/);
 			const found = Object.hasOwn(SETTINGS, key) ? SETTINGS[key] : null;
 			if(!key) {
-				for(const [k, [, field, about]] of Object.entries(SETTINGS)) say(`${k} ${settingText(k, client.settings[field])}  (${about})`, DIM);
+				for(const [k, [, , about]] of Object.entries(SETTINGS)) say(`${k} ${settingText(k, client.settings[k])}  (${about})`, DIM);
 				return;
 			}
 			if(!found) return say(`settings are: ${Object.keys(SETTINGS).join(", ")}`, YELLOW);
 			const names = key === "mode" ? MODES : key === "language" ? LANGUAGES : null;
 			if(names) value = String(names.indexOf(value));
 			if(value === "-1") return say(`${key} can be: ${names.join(", ")}`, YELLOW);
-			const [id] = found, low = SettingsMinValue[id], high = SettingsMaxValue[id];
+			const [low, high] = found;
 			if(!/^\d+$/.test(value) || +value < low || +value > high) return say(`${key} goes from ${low} to ${high}`, YELLOW);
-			return host() && lobby() && client.updateSetting(id, value);
+			return host() && lobby() && client.set(key, value);
 		}
 		case "words": {
 			const words = rest.split(",").map((w) => w.trim()).filter(Boolean);
@@ -474,10 +469,7 @@ function command(text) {
 		}
 		case "start":
 			if(!host() || !lobby()) return;
-			client.startGame(customWords).then((e) => {
-				if(e !== "OK") say(e.reason === 100 ? "skribbl is about to restart, try again soon" : "you need at least 2 players", YELLOW);
-			}).catch(() => {});
-			return;
+			return client.start(customWords);
 		default: say(`no command called /${name}, try /help`, YELLOW);
 	}
 }
@@ -490,7 +482,7 @@ function submit() {
 	recall = history.length;
 	scroll = 0;
 	if(text.startsWith("/")) command(text);
-	else if(text) client.sendMessage(text.slice(0, 100));
+	else if(text) client.chat(text.slice(0, 100));
 }
 
 function key(c) {
@@ -504,9 +496,9 @@ function key(c) {
 	if(picking()) {
 		const i = "12345".indexOf(c);
 		if(i < 0 || i >= choices().length) return;
-		if(client.settings?.wordMode !== 2) client.selectWord(i);
+		if(client.settings.mode !== 2) client.pick(i);
 		else if(firstWord === null) firstWord = i;
-		else client.sendPacket(Packets.SELECT_WORD, [firstWord, i]);
+		else client.pick([firstWord, i]);
 	} else if(drawing()) {
 		if(c === "[") size = Math.max(0, size - 1);
 		else if(c === "]") size = Math.min(SIZES.length - 1, size + 1);
@@ -514,7 +506,7 @@ function key(c) {
 		else if(c === "e") tool = "eraser";
 		else if(c === "f") tool = "fill";
 		else if(c === "u") undo();
-		else if(c === "x") { outbox = []; strokes = []; client.canvas.clear(); replay(); }
+		else if(c === "x") { outbox = []; strokes = []; client.undo(0); replay(); }
 		else if(c === "t" || c === "/") { typing = true; typed = c === "/" ? "/" : ""; }
 	} else write();
 }
@@ -564,7 +556,7 @@ function escape() {
 	if(helping) showHelp(false);
 	else if(!client) quit();
 	else if(typing || typed) { typing = false; typed = ""; }
-	else if(Date.now() - escAt < 2000 || client.userId === null) leave();
+	else if(Date.now() - escAt < 2000 || client.me === null) leave();
 	else { escAt = Date.now(); say("press esc again to leave", YELLOW); }
 }
 
@@ -595,7 +587,7 @@ function input(data) {
 		if(c === "\x03") return quit();
 		if(helping) showHelp(false);
 		else if(!client) homeKey(c);
-		else if(client.connected && client.userId !== null) key(c);
+		else if(client.connected && client.me !== null) key(c);
 	}
 	dirty = true;
 }
@@ -606,7 +598,7 @@ function quit(why = "") {
 	process.stdout.write((sharp ? "\x1b_Ga=d,d=A,q=2\x1b\\\x1b[?1016l" : "") + "\x1b[?1002l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[?1049l");
 	process.stdin.setRawMode(false);
 	if(why) process.stderr.write(why + "\n");
-	hangUp(client);
+	client?.close();
 	setTimeout(() => process.exit(why ? 1 : 0), 150);
 }
 
@@ -614,21 +606,11 @@ function quit(why = "") {
 
 const roomCode = (text) => /^(?:(?:https?:\/\/)?(?:www\.)?skribbl\.io\/\?)?([A-Za-z0-9_-]{4,16})$/.exec(text)?.[1];
 
-function hangUp(c) {
-	if(!c) return;
-	if(c.socket) { try { c.disconnect(); } catch { /* already gone */ } }
-	else {
-		// Still looking for a server: hang up as soon as there is a connection to close.
-		const wait = setInterval(() => { if(c.socket) { clearInterval(wait); hangUp(c); } }, 50);
-		setTimeout(() => clearInterval(wait), 20000);
-	}
-}
-
 /** Back to the home screen. */
 function leave(why = "") {
 	const old = client;
 	client = null;
-	hangUp(old);
+	old?.close();
 	helping = false;
 	home.notice = why;
 	home.row = 5;
@@ -643,74 +625,62 @@ function connect({ code, create = false } = {}) {
 	chat = []; muted.clear(); customWords = []; outbox = []; strokes = [];
 	typed = ""; typing = false; scroll = 0; home.notice = ""; firstWord = null;
 	pixels.fill(0);
-	const me = client = new Client({
-		name: config.name,
-		avatar: [...config.avatar],
-		language: config.language,
-		lobbyCode: code,
-		createPrivateRoom: create,
-		serverUrl: process.env.TEST_SERVER,     // for local tests against a fake server
-		httpHeaders: { "User-Agent": "isthatcat/0.1 (unofficial terminal client, played by hand)" }
-	});
+	const room = client = new Room();
 	// A room we already left may still send events. Ignore those.
-	const on = (event, fn) => me.on(event, (...args) => { if(client === me) fn(...args); });
-	setTimeout(() => { if(client === me && me.userId === null) leave("skribbl didn't answer, try again"); }, 15000);
+	const on = (event, fn) => room.on(event, (...args) => { if(client === room) fn(...args); });
+	setTimeout(() => { if(client === room && room.me === null) leave("skribbl didn't answer, try again"); }, 15000);
 
-	on("connect", () => { replay(); say("you're in. /help shows commands", GREEN); });
-	on("playerJoin", (p) => say(`${p.name} joined`, GREEN));
-	on("playerLeave", ({ player, reason }) => {
-		muted.delete(player.id);
-		say(`${player.name} ${["left", "was kicked", "was banned"][reason] ?? "left"}`, RED);
+	on("joined", () => {
+		replay();
+		say("you're in. /help shows commands", GREEN);
+		// With a code it doesn't know, skribbl quietly picks a public room instead.
+		if(code && room.id !== code) say("that room doesn't exist, so skribbl put you in another one", YELLOW);
 	});
-	on("text", ({ player, msg }) => { if(!muted.has(player.id)) say(`${player.name}: ${msg}`); });
-	on("playerGuessed", ({ player }) => say(`${player.name} guessed it!`, GREEN));
-	on("closeWord", (word) => say(`'${word}' is close!`, YELLOW));
-	on("vote", ({ player, vote }) => say(`${player.name} ${vote ? "liked" : "disliked"} the drawing`, vote ? GREEN : RED));
-	on("newOwner", ({ player }) => say(`${player.name} owns the room now`, BLUE));
-	on("votekick", (v) => say(`${v.voter.name} voted to kick ${v.votee.name} (${v.currentVotes}/${v.requiredVotes})`, YELLOW));
-	on("draw", (cmds) => cmds.forEach(apply));
-	on("clearCanvas", replay);
-	on("undo", replay);
-	on("stateUpdate", (s) => {
-		if([GameState.USER_PICKING_WORD, GameState.START_DRAW].includes(s.state)) { typing = false; if(me.canvas.canDraw) typed = ""; }
-		if(s.state === GameState.USER_PICKING_WORD) {
+	on("playerJoined", (p) => say(`${p.name} joined`, GREEN));
+	on("playerLeft", (p, reason) => {
+		muted.delete(p.id);
+		say(`${p.name} ${["left", "was kicked", "was banned"][reason] ?? "left"}`, RED);
+	});
+	on("chat", (p, text) => { if(!muted.has(p.id)) say(`${p.name}: ${text}`); });
+	on("guessed", (p) => say(`${p.name} guessed it!`, GREEN));
+	on("close", (word) => say(`'${word}' is close!`, YELLOW));
+	on("rated", (p, like) => say(`${p.name} ${like ? "liked" : "disliked"} the drawing`, like ? GREEN : RED));
+	on("owner", (p) => say(`${p.name} owns the room now`, BLUE));
+	on("voteKick", (from, to, votes, needed) => say(`${from.name} voted to kick ${to.name} (${votes}/${needed})`, YELLOW));
+	on("setting", (name, value) => say(`${name} is now ${settingText(name, value)}`, BLUE));
+	on("startError", (id) => say(id === 100 ? "skribbl is about to restart, try again soon" : "you need at least 2 players", YELLOW));
+	on("spam", () => say("slow down, skribbl thinks that's spam", YELLOW));
+	on("draw", (commands) => commands.forEach(apply));
+	on("redraw", replay);
+	on("turnOver", (won) => {
+		say(`the word was ${room.word}`, BLUE);
+		if(won.length) say(won.map((w) => `${w.player.name} +${w.points}`).join(", "), BLUE);
+	});
+	on("state", (state) => {
+		if(state === STATE.PICKING || state === STATE.DRAWING) { typing = false; if(room.isDrawer) typed = ""; }
+		if(state === STATE.PICKING) {
 			firstWord = null;
-			if(helping && me.canvas.canDraw) showHelp(false);     // your turn to pick
-			if(me.canvas.canDraw && config.bell) process.stdout.write("\x07");
+			if(helping && room.isDrawer) showHelp(false);     // your turn to pick
+			if(room.isDrawer && config.bell) process.stdout.write("\x07");
 		}
-		if(s.state === GameState.START_DRAW) { strokes = []; outbox = []; last = null; tool = "pen"; color = 1; replay(); }
-		if(s.state === GameState.DRAW_RESULTS) say(`the word was ${s.word}`, BLUE);
-		if(s.state === GameState.GAME_RESULTS) {
+		if(state === STATE.DRAWING) { strokes = []; outbox = []; last = null; tool = "pen"; color = 1; replay(); }
+		if(state === STATE.GAME_OVER) {
 			say("game over", BLUE);
-			const all = [...me.players.values()].sort((a, b) => b.score - a.score);
+			const all = [...room.players.values()].sort((a, b) => b.score - a.score);
 			for(const p of all.slice(0, 3)) {
 				const place = 1 + all.findIndex((q) => q.score === p.score);     // ties share a place
 				say(`${place}. ${p.name}  ${p.score}`, place === 1 ? YELLOW : 0);
 			}
 		}
 	});
-	on("packet", ({ id, data }) => {
-		if(id === Packets.UPDATE_SETTINGS) {
-			const name = Object.keys(SETTINGS).find((k) => SETTINGS[k][0] === data.id);
-			if(name) say(`${name} is now ${settingText(name, data.val)}`, BLUE);
-		}
-		if(id === Packets.UPDATE_GAME_STATE && data.id === GameState.DRAW_RESULTS && Array.isArray(data.data?.scores)) {
-			// Flat list of player id, new score, points won this turn.
-			const list = data.data.scores, won = [];
-			for(let i = 0; i + 2 < list.length; i += 3) {
-				const p = me.players.get(list[i]);
-				if(!p) continue;
-				p.score = list[i + 1];
-				if(list[i + 2] > 0) won.push([p.name, list[i + 2]]);
-			}
-			if(won.length) say(won.sort((a, b) => b[1] - a[1]).map(([n, s]) => `${n} +${s}`).join(", "), BLUE);
-		}
-		if(id === Packets.SPAM_DETECTED) say("slow down, skribbl thinks that's spam", YELLOW);
-		dirty = true;
-	});
-	on("disconnect", (d) => leave(JOIN_ERRORS[d.joinErr]
-		?? ({ 1: "you were kicked", 2: "you were banned from that room" })[d.reason] ?? "the connection closed"));
+	on("change", () => { dirty = true; });
+	on("closed", ({ error, reason }) => leave(JOIN_ERRORS[error]
+		?? ({ 1: "you were kicked", 2: "you were banned from that room" })[reason]
+		?? (room.me === null ? "couldn't connect to the room" : "the connection closed")));
 	resize();
+	room.open({ name: config.name, avatar: config.avatar, language: config.language, code, create,
+		server: process.env.TEST_SERVER })     // for local tests against a fake server
+		.catch((e) => { if(client === room) leave(`couldn't connect: ${clean(e.message, 100)}`); });
 }
 
 // ------------------------------------------------------------------ start
@@ -735,10 +705,6 @@ try {
 		config.avatar = [...saved.avatar.slice(0, 3), -1];
 } catch { /* first run */ }
 
-console.log = () => {};                    // the library logs odd packets, which would tear the screen
-process.on("unhandledRejection", (e) => {
-	if(client && client.userId === null) leave(`couldn't connect: ${clean(e?.message ?? e, 100)}`);
-});
 process.on("uncaughtException", (e) => quit(`crashed: ${clean(e?.stack ?? e, 600)}`));
 for(const s of ["SIGTERM", "SIGHUP"]) process.on(s, () => quit());
 

@@ -3,9 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "dependencies": {
-    "skribbler": "github:Skribblers/skribbler#7018ce289a25bafb6f923b0a67e2868998054dc7"
-  },
   "description": "unofficial skribbl.io client for the terminal",
   "license": "GPL-3.0",
   "bin": {
@@ -13,5 +10,8 @@
   },
   "engines": {
     "node": ">=20.15"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }
