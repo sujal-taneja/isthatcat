@@ -10,14 +10,14 @@ unofficial, and not affiliated with skribbl.io. it's for playing by hand: no bot
 
 ## run
 
-needs node 20.15+ on linux or macos.
+needs node 22.18+ on linux or macos.
 
 ```bash
 npm install
-node isthatcat.js                                       # home screen
-node isthatcat.js yourname                              # random public room
-node isthatcat.js yourname "https://skribbl.io/?CODE"   # a friend's room
-node isthatcat.js yourname --new                        # your own private room
+node src/isthatcat.ts                                   # home screen
+node src/isthatcat.ts yourname                          # random public room
+node src/isthatcat.ts yourname "https://skribbl.io/?CODE"   # a friend's room
+node src/isthatcat.ts yourname --new                    # your own private room
 ```
 
 kitty and ghostty show the drawing as a real image. other truecolor terminals get coloured blocks, and `BLOCKS=1` forces them.
@@ -67,6 +67,21 @@ up and down recall what you typed. page up, page down and scroll move through ch
 - no way to report players yet, use the website for that
 - avatars are picked by number, since the terminal can't show them
 - skribbl.io can change how it works at any time, which would break this
+
+## code
+
+typescript, run directly by node while developing, and built to plain js when installed. `socket.io-client` is the only runtime dependency.
+
+| file in `src` | what's in it |
+| --- | --- |
+| `isthatcat.ts` | starting up, joining and leaving rooms |
+| `connection.ts` | talking to skribbl.io |
+| `canvas.ts` | the drawing: pencil, fill, image formats |
+| `screen.ts` | everything you see |
+| `input.ts` | keys, mouse and commands |
+| `state.ts` | what those share, and saved settings |
+
+`npm run check` checks the types.
 
 ## credits
 

@@ -6,12 +6,25 @@
   "description": "unofficial skribbl.io client for the terminal",
   "license": "GPL-3.0",
   "bin": {
-    "isthatcat": "isthatcat.js"
+    "isthatcat": "dist/isthatcat.js"
   },
   "engines": {
-    "node": ">=20.15"
+    "node": ">=22.18"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "start": "node src/isthatcat.ts",
+    "check": "tsc",
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build"
   },
   "dependencies": {
     "socket.io-client": "^4.8.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
   }
 }
