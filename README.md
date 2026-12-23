@@ -1,24 +1,32 @@
 # isthatcat
 
-play [skribbl.io](https://skribbl.io) from your terminal, in the same room as friends in a browser.
+play [skribbl.io](https://skribbl.io) without leaving your terminal, in the same rooms as people in a browser.
 
-unofficial, and not affiliated with skribbl.io. it's for playing by hand: no bots, no auto-guessing, no auto-drawing.
+an unofficial client, made for fun and to learn how tuis and live multiplayer games work. you play by hand: no bots, no auto-guessing, no auto-drawing, no ads or money involved.
 
-![guessing a cat in the terminal while it is drawn in a browser](demo.gif)
+never played the original? try that first, it's great.
 
-*same room: this in kitty on the left, the skribbl.io website on the right. sped up. the browser side was scripted for the demo.*
+![drawing a cat in the terminal while someone guesses in a browser](demo.gif)
+
+*same room: this in kitty on the left, the skribbl.io website on the right. both sides were scripted for the demo.*
 
 ## run
 
-needs node 22.18+ on linux or macos.
+needs node 22.18+ and git, on linux or macos.
 
 ```bash
-npm install
-node src/isthatcat.ts                                   # home screen
-node src/isthatcat.ts yourname                          # random public room
-node src/isthatcat.ts yourname "https://skribbl.io/?CODE"   # a friend's room
-node src/isthatcat.ts yourname --new                    # your own private room
+npx github:sujal-taneja/isthatcat
 ```
+
+that opens the home screen. you can also skip it:
+
+```bash
+npx github:sujal-taneja/isthatcat yourname                              # random public room
+npx github:sujal-taneja/isthatcat yourname "https://skribbl.io/?CODE"   # a friend's room
+npx github:sujal-taneja/isthatcat yourname --new                        # your own private room
+```
+
+to work on it, clone the repo, run `npm install`, then `node src/isthatcat.ts`.
 
 kitty and ghostty show the drawing as a real image. other truecolor terminals get coloured blocks, and `BLOCKS=1` forces them.
 
@@ -67,6 +75,13 @@ up and down recall what you typed. page up, page down and scroll move through ch
 - no way to report players yet, use the website for that
 - avatars are picked by number, since the terminal can't show them
 - skribbl.io can change how it works at any time, which would break this
+
+## how it works
+
+- your strokes show up instantly and are sent in small batches. guesses wait for the server, since it decides who's right.
+- the drawing is kept as a list of strokes, so undo just replays everything except the last one.
+- in kitty and ghostty the canvas is sent as a real image, and mouse positions are read in pixels, so lines stay smooth.
+- the screen redraws only when something changes, up to about 60 times a second.
 
 ## code
 
