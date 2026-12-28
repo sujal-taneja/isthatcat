@@ -42,7 +42,7 @@ export const ui = {
 
 /** Text from other players: drop control characters so it can't drive the terminal. */
 export const clean = (text: unknown, limit = 120): string =>
-	String(text ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").slice(0, limit);
+	[...String(text ?? "").replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "")].slice(0, limit).join("");
 
 /** Adds a line to the chat. */
 export function say(text: string, tone = 0) {

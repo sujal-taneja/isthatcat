@@ -80,3 +80,7 @@ test("in blocks, a thin line fades instead of vanishing", () => {
 	assert.equal(small[0], "255;255;255");
 	assert.ok(small.some((c) => c !== "255;255;255"));
 });
+
+test("blocks work in a terminal bigger than the drawing", () => {
+	assert.ok(shrink(W + 100, H).every((c) => c === "255;255;255"));
+});

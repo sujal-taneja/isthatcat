@@ -114,7 +114,7 @@ if(!process.stdin.isTTY || !process.stdout.isTTY) {
 loadConfig();
 
 process.on("uncaughtException", (e) => quit(`crashed: ${clean(e?.stack ?? e, 600)}`));
-for(const s of ["SIGTERM", "SIGHUP"]) process.on(s, () => quit());
+for(const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => quit());
 
 listen({ connect, leave, quit });
 process.stdout.on("resize", () => { resize(); if(sharp) process.stdout.write("\x1b[16t"); });

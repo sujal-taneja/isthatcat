@@ -1,5 +1,7 @@
 # isthatcat
 
+[![test](https://github.com/sujal-taneja/isthatcat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/sujal-taneja/isthatcat/actions/workflows/test.yml)
+
 play [skribbl.io](https://skribbl.io) without leaving your terminal, in the same rooms as people in a browser.
 
 an unofficial client, made for fun and to learn how tuis and live multiplayer games work. you play by hand: no bots, no auto-guessing, no auto-drawing, no ads or money involved.

@@ -126,3 +126,70 @@ test("bad arguments print the usage", async () => {
 	assert.equal(client.code, 2);
 	assert.match(client.err, /^usage: isthatcat/);
 });
+
+for(const SIZE of ["35x40", "20x30", "18x10", "5x3", "1x1"]) test(`a ${SIZE} terminal neither hangs nor crashes`, async () => {
+	const own = server = await fakeServer();
+	client = runClient(["bob", "AbCd1234"], { TEST_SERVER: own.url, SIZE });
+	await until(() => own.login, "joined");
+	own.send(30, { id: ALICE, msg: "a few words and averyveryveryverylongone" });
+	own.state(STATE.DRAWING, { id: ME, word: "dog" });
+	await new Promise((r) => setTimeout(r, 200));
+	client.type("\x03");
+	await until(() => client.code !== null, "quit");
+	assert.equal(client.err, "");
+	assert.equal(client.code, 0);
+});
+
+test("an arrow key that arrives in two pieces isn't esc", async () => {
+	const server = await play();
+	client.type("first\r");
+	await until(() => server.sent(30).length, "chat sent");
+	client.type("\x1b");
+	await new Promise((r) => setTimeout(r, 10));
+	client.type("[A");
+	await client.shows("guess: first_");
+	assert.ok(!client.screen.includes("press esc again"));
+});
+
+test("undo drops what wasn't sent yet instead of rushing it out", async () => {
+	const server = await play();
+	server.state(STATE.DRAWING, { id: ME, word: "dog" });
+	await client.shows("DRAW: dog");
+	client.type(Array.from({ length: 20 }, (_, i) => click(i + 5, 5)).join("") + "uuu");
+	await new Promise((r) => setTimeout(r, 400));
+	assert.deepEqual(server.got.map((p) => [p.id, p.data.length]), [[19, 8], [19, 8], [19, 1]]);
+});
+
+test("undo takes back a stroke that is only half sent", async () => {
+	const server = await play();
+	server.state(STATE.DRAWING, { id: ME, word: "dog" });
+	await client.shows("DRAW: dog");
+	client.type(click(5, 5) + mouse(5, 9));
+	for(let x = 6; x <= 45; x++) {
+		client.type(mouse(x, 9, 32));
+		await new Promise((r) => setTimeout(r, 2));
+	}
+	client.type("u" + click(5, 15));
+	await until(() => server.got.at(-1)!.id === 19 && server.sent(21).length, "undo, then the next dot");
+	// What everyone else sees now: the first dot, then the new one.
+	let seen: number[][] = [];
+	for(const { id, data } of server.got) seen = id === 21 ? seen.slice(0, data) : [...seen, ...data];
+	assert.deepEqual(seen.map((c) => c[4]), [78, 300]);
+});
+
+test("wide letters wrap instead of running off the edge", async () => {
+	const server = await play(), text = "これは猫ですか".repeat(8);
+	server.send(30, { id: ALICE, msg: text });
+	await client.shows("alice:");
+	const lines = client.screen.split("\n").map((l) => l.match(/[ぁ-ん猫]+/)?.[0] ?? "");
+	assert.equal(lines.join(""), text);
+	assert.ok(lines.every((l) => l.length * 2 <= 65), "too wide");
+});
+
+test("being interrupted gives the terminal back too", async () => {
+	await play();
+	client.kill("SIGINT");
+	await until(() => client.code !== null, "quit");
+	assert.equal(client.code, 0);
+	assert.ok(client.out.includes("\x1b[?1049l"));
+});

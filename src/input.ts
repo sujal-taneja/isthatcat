@@ -35,6 +35,7 @@ const MODES = ["normal", "hidden", "combination"];
 
 let keys = "";                             // bytes from the terminal we haven't handled yet
 let pasting = false, escAt = 0, lastAt = 0;
+let escTimer: NodeJS.Timeout | undefined;
 let history: string[] = [], recall = 0;
 
 function push(cmd: DrawCommand) {
@@ -52,11 +53,12 @@ export function flush() {
 }
 
 function undo(room: Room) {
-	while(ui.outbox.length) flush();
 	const start = ui.strokes.pop();
 	if(start === undefined) return;
-	room.undo(start);
-	replay(room.strokes);
+	const unsent = start - room.strokes.length;     // how much of the outbox comes before this stroke
+	ui.outbox.length = Math.max(0, unsent);
+	if(unsent < 0) room.undo(start);
+	replay([...room.strokes, ...ui.outbox]);
 }
 
 /** button is the terminal's code: the low bits are which one, 32 means moving, 64 is the wheel. */
@@ -77,9 +79,9 @@ function mouse(button: number, mx: number, my: number, up: boolean) {
 	if(cy === ui.ch + 1) {
 		if(press && cx >= 0 && cx < COLORS.length * 2) { ui.color = cx >> 1; if(ui.tool === "eraser") ui.tool = "pen"; }
 	} else if(fx >= 0 && fx < ui.cw && fy >= 0 && fy < ui.ch) {
-		const here: [number, number] = [Math.round(fx * W / ui.cw), Math.round(fy * H / ui.ch)];
+		const here: [number, number] = [Math.min(W - 1, Math.round(fx * W / ui.cw)), Math.min(H - 1, Math.round(fy * H / ui.ch))];
 		if((button & 3) === 1) {                   // middle click picks up a colour
-			if(press) ui.color = pixels[Math.min(H - 1, here[1]) * W + Math.min(W - 1, here[0])];
+			if(press) ui.color = pixels[here[1] * W + here[0]];
 		} else if(press) {
 			ui.strokes.push(room.strokes.length + ui.outbox.length);
 			push(filling ? [1, ink, ...here] : [0, ink, SIZES[ui.size], ...here, ...here]);
@@ -281,6 +283,7 @@ function escape() {
 /** Works through whatever the terminal sent: mouse reports, special keys, then plain characters. */
 function input(data: string) {
 	keys += data;
+	clearTimeout(escTimer);
 	while(keys) {
 		const { room } = ui;
 		const m = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(keys);
@@ -291,7 +294,9 @@ function input(data: string) {
 			if(sharp && +size[1] && +size[2]) { ui.cell = [+size[2], +size[1]]; process.stdout.write("\x1b[?1016h"); resize(); }
 			continue;
 		}
-		if(keys === "\x1b") { keys = ""; escape(); break; }
+		if(keys.startsWith("\x1b\x1b")) { keys = keys.slice(1); escape(); continue; }
+		// Esc, or the first byte of an arrow key? Over ssh those can arrive apart, so give the rest a moment.
+		if(keys === "\x1b") { escTimer = setTimeout(() => { keys = ""; escape(); ui.dirty = true; }, 50); break; }
 		if(/^\x1b\[<?[\d;]*$/.test(keys)) break;      // half a sequence, wait for the rest
 		const named = /^\x1b(?:\[|O)(?:([ABCD])|(5|6|200|201)~)/.exec(keys);
 		if(named) {

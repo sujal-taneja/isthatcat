@@ -68,9 +68,9 @@ export function replay(strokes: DrawCommand[]) {
 export function shrink(cw: number, ch: number): string[] {
 	const small: string[] = new Array(cw * ch * 2);
 	for(let y = 0; y < ch * 2; y++) {
-		const y0 = Math.floor(y * H / (ch * 2)), y1 = Math.floor((y + 1) * H / (ch * 2));
+		const y0 = Math.floor(y * H / (ch * 2)), y1 = Math.max(y0 + 1, Math.floor((y + 1) * H / (ch * 2)));
 		for(let x = 0; x < cw; x++) {
-			const x0 = Math.floor(x * W / cw), x1 = Math.floor((x + 1) * W / cw);
+			const x0 = Math.floor(x * W / cw), x1 = Math.max(x0 + 1, Math.floor((x + 1) * W / cw));
 			let r = 0, g = 0, b = 0;
 			for(let py = y0; py < y1; py++) for(let px = x0; px < x1; px++) {
 				const c = COLORS[pixels[py * W + px]];

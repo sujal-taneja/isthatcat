@@ -185,7 +185,7 @@ function begin(room: Room, { id, word, hints, drawCommands }: TurnData = {}) {
 	room.choices = [];
 	room.strokes = list(drawCommands);
 	if(typeof word === "string") { room.word = word; return; }
-	room.word = list(word).map((length) => "_".repeat(length)).join(" ") || "???";     // ??? in hidden mode
+	room.word = list(word).map((length) => "_".repeat(Math.max(0, Math.min(100, length)))).join(" ") || "???";     // ??? in hidden mode
 	reveal(room, hints);
 }
 
@@ -241,7 +241,8 @@ const RECEIVE: Record<number, Handler> = {
 		const p = room.players.get(id);
 		if(p && room.players.delete(id)) room.emit("playerLeft", p, reason);
 	},
-	[GET.VOTE_KICK](room, [from, to, votes, needed]: [number, number, number, number]) {
+	[GET.VOTE_KICK](room, data: number[]) {
+		const [from, to, votes, needed] = list(data);
 		const voter = room.players.get(from), target = room.players.get(to);
 		if(voter && target) room.emit("voteKick", voter, target, votes, needed);
 	},

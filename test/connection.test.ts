@@ -102,6 +102,9 @@ test("nonsense from the server doesn't crash it", async () => {
 	for(const length of [-1, 1.5, "x", {}, 1e12]) server.send(21, length);
 	server.send(19, "x");
 	server.send(13, "x");
+	server.send(5, {});
+	server.send(5, "x");
+	server.state(STATE.DRAWING, { id: ALICE, word: [-1, 1e12, "x", 2] });
 	server.send(999, {});
 	server.send(30, { id: 77, msg: "nobody" });
 	server.send(2, { id: 77, reason: 0 });

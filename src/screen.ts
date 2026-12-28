@@ -31,12 +31,37 @@ export function resize() {
 	canvas.stale = ui.dirty = true;
 }
 
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303e\uff01-\uff60]|\p{Emoji_Presentation}/u;
+const NARROW = /[\uff61-\uffdc]/;           // half-width katakana and hangul
+
+/** How many columns the text takes up. Chinese, Japanese, Korean and emoji take two each. */
+function columns(text: string): number {
+	if(/^[ -~]*$/.test(text)) return text.length;
+	return [...text].reduce((n, c) => n + (/\p{M}/u.test(c) ? 0 : WIDE.test(c) && !NARROW.test(c) ? 2 : 1), 0);
+}
+
+/** As much of the start as fits. */
+function clip(text: string, width: number): string {
+	let used = 0, out = "";
+	for(const c of text) {
+		used += columns(c);
+		if(used > width) break;
+		out += c;
+	}
+	return out;
+}
+
 function wrap(text: string, width: number): string[] {
 	const out: string[] = [];
 	let line = "";
 	for(let word of text.split(" ")) {
-		while(word.length > width) { if(line) out.push(line); line = ""; out.push(word.slice(0, width)); word = word.slice(width); }
-		if(line && line.length + 1 + word.length > width) { out.push(line); line = word; }
+		while(columns(word) > width) {
+			if(line) out.push(line);
+			line = "";
+			out.push(clip(word, width));
+			word = word.slice(out.at(-1)!.length);
+		}
+		if(line && columns(line) + 1 + columns(word) > width) { out.push(line); line = word; }
 		else line = line ? `${line} ${word}` : word;
 	}
 	return line ? [...out, line] : out;
@@ -69,14 +94,16 @@ function header(room: Room): string {
 
 function playerLines(room: Room, max: number): string[] {
 	const people = [...room.players.values()].sort((a, b) => b.score - a.score);
+	const pad = (name: string) => name + " ".repeat(16 - columns(name));
 	const out = people.slice(0, max).map((p) => paint(p.guessed ? GREEN : p.id === room.me ? BLUE : 0,
-		`${p.id === room.drawer ? ">" : " "} ${clean(p.name, 16).padEnd(16)} ${String(p.score ?? 0).padStart(5)} `
+		`${p.id === room.drawer ? ">" : " "} ${pad(clip(clean(p.name), 16))} ${String(p.score ?? 0).padStart(5)} `
 		+ `${ui.muted.has(p.id) ? "muted" : p.guessed ? "ok" : p.id === room.me ? "you" : p.id === room.owner ? "owner" : ""}`.padEnd(5)));
 	if(people.length > max) out[max - 1] = paint(DIM, `  +${people.length - max + 1} more`.padEnd(30));
 	return out;
 }
 
 function chatLines(width: number, max: number): string[] {
+	if(width < 4) return [];                   // no room for it
 	const all = ui.chat.flatMap((c) => wrap(c.text, width).map((l) => paint(c.tone, l)));
 	max = Math.max(1, max);
 	ui.scroll = Math.max(0, Math.min(ui.scroll, all.length - max));
@@ -105,7 +132,7 @@ function drawHome() {
 function drawHelp(room: Room) {
 	const list = (lines: string[][]) => lines.map(([keys, what]) => `   ${paint(BLUE, keys.padEnd(22))}${what}`);
 	const help = room.isOwner ? HELP.filter(([keys]) => keys !== "/kick name") : HELP;
-	const out = [` ${header(room).slice(0, ui.cols - 2)}`, "", ...list(help),
+	const out = [` ${clip(header(room), ui.cols - 2)}`, "", ...list(help),
 		...(room.isOwner ? ["", "   your room", ...list(HOST_HELP)] : []), "", paint(DIM, "   press any key to go back")];
 	process.stdout.write(`\x1b[?2026h\x1b[H${out.slice(0, ui.rows).map((l) => `\x1b[0m${l}\x1b[K`).join("\r\n")}\x1b[J\x1b[?2026l`);
 	ui.dirty = false;
@@ -128,11 +155,11 @@ export function render() {
 	const panel = cols - cw - 3;               // all the space beside the canvas
 	if(!ui.stacked) {
 		side = playerLines(room, Math.max(2, ch - 6));
-		side.push(paint(DIM, "─".repeat(panel)));
+		side.push(paint(DIM, "─".repeat(Math.max(0, panel))));
 		side.push(...chatLines(panel, ch - side.length));
 	}
 	const urgent = room.state === STATE.DRAWING && room.time <= 10;
-	const out = [`\x1b[H\x1b[0m ${paint(urgent ? RED : 0, header(room).slice(0, cols - 2))}\x1b[K`];
+	const out = [`\x1b[H\x1b[0m ${paint(urgent ? RED : 0, clip(header(room), cols - 2))}\x1b[K`];
 	for(let y = 0; y < ch; y++) {
 		let line = sharp ? `\x1b[${cw + 2}G` : " ", prev = "";
 		for(let x = 0; x < cw && !sharp; x++) {
@@ -144,7 +171,8 @@ export function render() {
 	}
 	const share = room.state === STATE.DRAWING ? Math.min(1, room.time / (room.settings.time || 80)) : 0;
 	out.push(` ${paint(share > 0.5 ? GREEN : share > 0.2 ? YELLOW : RED, "━".repeat(Math.max(0, Math.round(cw * share))))}\x1b[K`);
-	const entry = `${ui.typed}_`.slice(-(cols - 10));
+	const backwards = (text: string) => [...text].reverse().join("");
+	const entry = backwards(clip(backwards(`${ui.typed}_`), cols - 10));     // the end of it
 	const letters = room.state === STATE.DRAWING && room.word !== "???" ? room.word?.length : 0;
 	const count = ui.typed && letters && !ui.typed.startsWith("/") ? paint(DIM, `   ${ui.typed.length}/${letters}`) : "";
 	if(drawing(room)) {

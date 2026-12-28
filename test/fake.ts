@@ -49,7 +49,7 @@ export async function fakeServer(room: object = {}, refuse?: number) {
 	return server;
 }
 
-/** Runs the client itself, with pipes dressed up as a 100x40 terminal. */
+/** Runs the client itself, with pipes dressed up as a terminal, 100x40 unless SIZE says otherwise. */
 export function runClient(args: string[], env: Record<string, string> = {}) {
 	const home = mkdtempSync(join(tmpdir(), "isthatcat-test-"));
 	const child: ChildProcess = spawn(process.execPath,
@@ -63,6 +63,7 @@ export function runClient(args: string[], env: Record<string, string> = {}) {
 			return frame.replace(/\x1b_G.*?\x1b\\/gs, "").replace(/\x1b\[[\d;?]*[A-Za-z]/g, "");
 		},
 		type(keys: string) { child.stdin!.write(keys); },
+		kill(signal: NodeJS.Signals) { child.kill(signal); },
 		shows: (text: string) => until(() => client.screen.includes(text), `"${text}" on screen, which has:\n${client.screen}`),
 		async close() {
 			if(client.code === null) { child.kill("SIGKILL"); await until(() => client.code !== null, "client stopped"); }
