@@ -96,7 +96,7 @@ typescript, run directly by node while developing, and built to plain js when in
 | `input.ts` | keys, mouse and commands |
 | `state.ts` | what those share, and saved settings |
 
-`npm run check` checks the types.
+`npm run check` checks the types. `npm test` runs the tests against a pretend server, so they never touch skribbl.io.
 
 ## credits
 

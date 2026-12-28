@@ -299,7 +299,7 @@ const RECEIVE: Record<number, Handler> = {
 		room.emit("redraw");
 	},
 	[GET.UNDO](room, length: number) {
-		room.strokes.length = Math.min(length, room.strokes.length);
+		room.strokes = room.strokes.slice(0, length);
 		room.emit("redraw");
 	},
 	[GET.CHAT](room, { id, msg }: { id: number; msg: string }) {

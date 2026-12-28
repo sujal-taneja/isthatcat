@@ -1,0 +1,31 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: ["22.18", "lts/*"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      # Installs the packed app the way a user gets it, and checks that it starts.
+      - name: install and run
+        shell: bash
+        run: |
+          npm install -g "./$(npm pack --silent | tail -1)"
+          out=$(isthatcat < /dev/null 2>&1) && exit 1
+          test "$out" = "run this in a terminal"
